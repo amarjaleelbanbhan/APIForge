@@ -1,0 +1,102 @@
+import { describe, expect, it } from "vitest";
+import { tokenize } from "@/compiler/lexer/lexer";
+import { KEYWORDS } from "@/compiler/lexer/tokens";
+
+const types = (src: string) => tokenize(src).tokens.map((t) => t.type);
+
+describe("lexer", () => {
+  it("recognises every keyword", () => {
+    const { tokens, diagnostics } = tokenize(KEYWORDS.join(" "));
+    expect(diagnostics).toEqual([]);
+    expect(tokens.slice(0, -1).map((t) => [t.type, t.lexeme])).toEqual(KEYWORDS.map((k) => ["KEYWORD", k]));
+    expect(tokens.at(-1)!.type).toBe("EOF");
+  });
+
+  it("treats keywords as case-sensitive and lowers others to identifiers", () => {
+    const { tokens } = tokenize("api Api API studentId _x9");
+    expect(tokens.map((t) => t.type)).toEqual(["IDENTIFIER", "IDENTIFIER", "KEYWORD", "IDENTIFIER", "IDENTIFIER", "EOF"]);
+  });
+
+  it("decodes strings and escapes", () => {
+    const { tokens, diagnostics } = tokenize('"a\\"b\\\\c\\n" "/students/{id}"');
+    expect(diagnostics).toEqual([]);
+    expect(tokens[0]).toMatchObject({ type: "STRING", lexeme: '"a\\"b\\\\c\\n"', value: 'a"b\\c\n' });
+    expect(tokens[1]).toMatchObject({ type: "STRING", value: "/students/{id}" });
+  });
+
+  it("distinguishes integers from numbers, including negatives and exponents", () => {
+    const { tokens, diagnostics } = tokenize("16 -3 9.99 1e3 -2.5E-2 0");
+    expect(diagnostics).toEqual([]);
+    expect(tokens.slice(0, -1).map((t) => [t.type, t.value])).toEqual([
+      ["INTEGER", 16],
+      ["INTEGER", -3],
+      ["NUMBER", 9.99],
+      ["NUMBER", 1000],
+      ["NUMBER", -0.025],
+      ["INTEGER", 0],
+    ]);
+  });
+
+  it("tokenises punctuation", () => {
+    expect(types('{ } [ "a", "b" ]')).toEqual(["LBRACE", "RBRACE", "LBRACKET", "STRING", "COMMA", "STRING", "RBRACKET", "EOF"]);
+  });
+
+  it("skips whitespace and // comments but records comments", () => {
+    const result = tokenize("// header\nAPI // trailing\n\tX");
+    expect(result.tokens.map((t) => t.lexeme)).toEqual(["API", "X", ""]);
+    expect(result.comments.map((c) => [c.text, c.line, c.column])).toEqual([
+      ["// header", 1, 1],
+      ["// trailing", 2, 5],
+    ]);
+  });
+
+  it("tracks line, column and offsets", () => {
+    const src = 'API X\n  VERSION "1"\r\nENDPOINT';
+    const { tokens } = tokenize(src);
+    expect(tokens.map((t) => [t.lexeme, t.line, t.column, t.start, t.end])).toEqual([
+      ["API", 1, 1, 0, 3],
+      ["X", 1, 5, 4, 5],
+      ["VERSION", 2, 3, 8, 15],
+      ['"1"', 2, 11, 16, 19],
+      ["ENDPOINT", 3, 1, 21, 29],
+      ["", 3, 9, 29, 29],
+    ]);
+    for (const t of tokens) expect(src.slice(t.start, t.end)).toBe(t.lexeme);
+  });
+
+  it("reports invalid characters with exact positions and keeps scanning", () => {
+    const { tokens, diagnostics } = tokenize("API @ X\n  $");
+    expect(diagnostics.map((d) => [d.code, d.location!.start.line, d.location!.start.column])).toEqual([
+      ["LEX001", 1, 5],
+      ["LEX001", 2, 3],
+    ]);
+    expect(tokens.map((t) => t.lexeme)).toEqual(["API", "X", ""]);
+  });
+
+  it("reports parentheses as invalid characters (not part of the grammar)", () => {
+    expect(tokenize("(").diagnostics[0].code).toBe("LEX001");
+  });
+
+  it("reports unterminated strings", () => {
+    const { diagnostics } = tokenize('PATH "/students\nMETHOD');
+    expect(diagnostics).toHaveLength(1);
+    expect(diagnostics[0]).toMatchObject({ code: "LEX002", location: { start: { line: 1, column: 6 } } });
+  });
+
+  it("reports invalid escapes", () => {
+    expect(tokenize('"\\q"').diagnostics.map((d) => d.code)).toEqual(["LEX004"]);
+  });
+
+  it("reports malformed and out-of-range numbers", () => {
+    expect(tokenize("12abc").diagnostics[0]).toMatchObject({ code: "LEX003", message: "Malformed number literal '12abc'" });
+    expect(tokenize("1.2.3").diagnostics[0].code).toBe("LEX003");
+    expect(tokenize("99999999999999999999").diagnostics[0].code).toBe("LEX003");
+    expect(tokenize("1e999").diagnostics[0].code).toBe("LEX003");
+  });
+
+  it("never throws on arbitrary input", () => {
+    const junk = ["", "\u0000", "\"", "\\", "-", "😀", "}{][", "\"\\", "-x", "1e", "1e+"];
+    for (const s of junk) expect(() => tokenize(s)).not.toThrow();
+    expect(tokenize("😀").diagnostics).toHaveLength(1);
+  });
+});
