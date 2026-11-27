@@ -1,0 +1,152 @@
+@import "tailwindcss";
+
+/* ------------------------------------------------------------------ tokens */
+
+:root {
+  color-scheme: light;
+  --app: #f3f2ee;
+  --surface: #ffffff;
+  --surface-2: #eae9e3;
+  --fg: #202925;
+  --muted: #737970;
+  --line: #d9d8d1;
+  --accent: #b65d3f;
+  --accent-fg: #ffffff;
+  --success: #287a55;
+  --error: #c34545;
+  --warning: #a97928;
+  /* Secondary text on secondary surfaces needs a slightly darker tone for 4.5:1 contrast. */
+  --muted-strong: #5f655d;
+  /* "Ink" variants are used for text and icons: the base tokens are fills and fall below
+     4.5:1 against the app and secondary surfaces in the light theme. */
+  --accent-ink: #9c4a2f;
+  --success-ink: #236b4b;
+  --error-ink: #a83838;
+  --warning-ink: #7d5a1c;
+  --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
+  --error-soft: color-mix(in srgb, var(--error) 10%, transparent);
+  --warning-soft: color-mix(in srgb, var(--warning) 12%, transparent);
+  --success-soft: color-mix(in srgb, var(--success) 10%, transparent);
+  --focus: var(--accent);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --app: #191c1a;
+  --surface: #222724;
+  --surface-2: #292f2b;
+  --fg: #e8eae5;
+  --muted: #a3aaa2;
+  --line: #39413b;
+  --accent: #d18467;
+  --accent-fg: #191c1a;
+  --success: #72b58c;
+  --error: #e17b78;
+  --warning: #d6ab65;
+  --muted-strong: #b7bdb6;
+  --accent-ink: var(--accent);
+  --success-ink: var(--success);
+  --error-ink: var(--error);
+  --warning-ink: var(--warning);
+  --accent-soft: color-mix(in srgb, var(--accent) 16%, transparent);
+  --error-soft: color-mix(in srgb, var(--error) 14%, transparent);
+  --warning-soft: color-mix(in srgb, var(--warning) 14%, transparent);
+  --success-soft: color-mix(in srgb, var(--success) 14%, transparent);
+}
+
+@theme inline {
+  --color-app: var(--app);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-muted-strong: var(--muted-strong);
+  --color-line: var(--line);
+  --color-accent: var(--accent);
+  --color-accent-fg: var(--accent-fg);
+  --color-accent-soft: var(--accent-soft);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-error: var(--error);
+  --color-error-soft: var(--error-soft);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-accent-ink: var(--accent-ink);
+  --color-success-ink: var(--success-ink);
+  --color-error-ink: var(--error-ink);
+  --color-warning-ink: var(--warning-ink);
+  --font-sans: var(--font-plex-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-plex-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+  --radius-sm: 3px;
+  --radius-md: 5px;
+  /* Type scale: 11 / 12 / 13 / 14 / 16 / 20 */
+  --text-2xs: 11px;
+  --text-2xs--line-height: 16px;
+  --text-xs: 12px;
+  --text-xs--line-height: 18px;
+  --text-sm: 13px;
+  --text-sm--line-height: 20px;
+  --text-base: 14px;
+  --text-base--line-height: 22px;
+  --text-lg: 16px;
+  --text-lg--line-height: 24px;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+}
+
+/* ------------------------------------------------------------------ base */
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  background: var(--app);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 22px;
+  -webkit-font-smoothing: antialiased;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+::selection {
+  background: var(--accent-soft);
+}
+
+/* Thin, theme-aware scrollbars for dense panels. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+
+.sr-only-focusable:not(:focus) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Panels swapped by the narrow-screen view switcher. */
+@media (max-width: 1023px) {
+  [data-panel][data-active="false"] {
+    display: none;
+  }
+}

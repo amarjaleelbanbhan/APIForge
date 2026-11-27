@@ -1,0 +1,101 @@
+// @vitest-environment jsdom
+import { beforeEach, describe, expect, it } from "vitest";
+import {
+  STORAGE_KEY,
+  createDefaultWorkspace,
+  exportProject,
+  importProject,
+  loadWorkspace,
+  saveWorkspace,
+  uniqueName,
+  validateName,
+} from "@/lib/storage/workspace-storage";
+import { SAMPLES } from "@/config/samples";
+
+beforeEach(() => localStorage.clear());
+
+describe("workspace storage", () => {
+  it("creates a sample workspace on first visit", () => {
+    const { data, status } = loadWorkspace();
+    expect(status.state).toBe("ready");
+    expect(data.projects[0].files.map((f) => f.name)).toEqual(SAMPLES.map((s) => s.fileName));
+  });
+
+  it("round-trips through localStorage", () => {
+    const data = createDefaultWorkspace();
+    expect(saveWorkspace(data).state).toBe("ready");
+    expect(loadWorkspace().data).toEqual(data);
+  });
+
+  it("sets aside corrupt data instead of trusting it", () => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ version: 1, projects: [{ id: 1 }] }));
+    const result = loadWorkspace();
+    expect(result.status.state).toBe("error");
+    expect(localStorage.getItem(result.recoveredBackupKey!)).toContain('"id":1');
+    expect(result.data.projects).toHaveLength(1);
+  });
+
+  it("repairs dangling active ids", () => {
+    const data = createDefaultWorkspace();
+    saveWorkspace({ ...data, activeFileId: "missing" });
+    expect(loadWorkspace().data.activeFileId).toBe(data.projects[0].files[0].id);
+  });
+});
+
+describe("project import/export", () => {
+  it("exports names and contents only and imports with fresh ids", () => {
+    const project = createDefaultWorkspace().projects[0];
+    const text = exportProject(project);
+    const parsed = JSON.parse(text);
+    expect(Object.keys(parsed.project.files[0])).toEqual(["name", "content"]);
+    const r = importProject(text, ["Samples"]);
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.project.name).toBe("Samples (2)");
+      expect(r.project.id).not.toBe(project.id);
+      expect(r.project.files.map((f) => f.content)).toEqual(project.files.map((f) => f.content));
+    }
+  });
+
+  it("rejects malformed or hostile input", () => {
+    expect(importProject("not json", [])).toMatchObject({ ok: false, error: expect.stringContaining("Not valid JSON") });
+    expect(importProject("{}", [])).toMatchObject({ ok: false });
+    const extraKey = { format: "apiforge-project", version: 1, project: { name: "X", files: [{ name: "a.apif", content: "", __proto__x: 1 }] } };
+    expect(importProject(JSON.stringify(extraKey), [])).toMatchObject({ ok: false });
+    const badName = { format: "apiforge-project", version: 1, project: { name: "<script>", files: [] } };
+    expect(importProject(JSON.stringify(badName), [])).toMatchObject({ ok: false });
+    const dup = { format: "apiforge-project", version: 1, project: { name: "X", files: [{ name: "a.apif", content: "" }, { name: "a.apif", content: "" }] } };
+    expect(importProject(JSON.stringify(dup), [])).toMatchObject({ ok: false, error: expect.stringContaining("Duplicate") });
+    expect(importProject("x".repeat(5 * 1024 * 1024), [])).toMatchObject({ ok: false, error: expect.stringContaining("4 MB") });
+  });
+});
+
+describe("names", () => {
+  it("validates and normalises names", () => {
+    expect(validateName("orders", "file", [])).toEqual({ ok: true, name: "orders.apif" });
+    expect(validateName("orders", "file", ["orders.apif"])).toMatchObject({ ok: false });
+    expect(validateName("", "project", [])).toMatchObject({ ok: false });
+    expect(validateName("../etc", "file", [])).toMatchObject({ ok: false });
+    expect(uniqueName("a.apif", ["a.apif", "a (2).apif"])).toBe("a (3).apif");
+  });
+});
+
+describe("audit regressions: storage limits are enforced before writing (F7)", () => {
+  it("refuses to write a file over the size limit and keeps the stored workspace readable", () => {
+    const data = createDefaultWorkspace();
+    expect(saveWorkspace(data).state).toBe("ready");
+    const tooBig = structuredClone(data);
+    tooBig.projects[0].files[0].content = "x".repeat(600 * 1024);
+    const r = saveWorkspace(tooBig);
+    expect(r).toEqual({ state: "invalid", message: 'File "students.apif": content is longer than 524,288 characters' });
+    const loaded = loadWorkspace();
+    expect(loaded.status.state).toBe("ready");
+    expect(loaded.data).toEqual(data);
+  });
+
+  it("refuses more than 100 projects", () => {
+    const data = createDefaultWorkspace();
+    const many = { ...data, projects: Array.from({ length: 101 }, (_, i) => ({ ...data.projects[0], id: `p${i}`, name: `P${i}` })) };
+    expect(saveWorkspace(many)).toMatchObject({ state: "invalid", message: expect.stringContaining("at most 100 projects") });
+  });
+});
