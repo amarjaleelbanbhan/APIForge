@@ -1,0 +1,277 @@
+import AxeBuilder from "@axe-core/playwright";
+import { expect, test, type Page } from "@playwright/test";
+import fs from "node:fs";
+
+const VALID = `API Library VERSION "1.0.0"
+
+ENDPOINT CreateBook {
+    METHOD POST
+    PATH "/books"
+
+    FIELD title STRING REQUIRED MIN_LENGTH 1 MAX_LENGTH 200
+    FIELD isbn STRING REQUIRED MIN_LENGTH 10 MAX_LENGTH 13
+    FIELD copies INTEGER RANGE 1 TO 50
+    FIELD contact STRING EMAIL
+
+    RESPONSE 201 {
+        FIELD id STRING REQUIRED
+    }
+}
+`;
+
+/** Same contract with the endpoint's closing brace removed. */
+const MISSING_BRACE = VALID.trimEnd().replace(/\}\s*$/, "") + "\n";
+
+async function waitForEditor(page: Page) {
+  await expect(page.locator('[data-testid="editor-container"] .monaco-editor')).toBeVisible();
+}
+
+/** Replaces the whole editor content. insertText avoids Monaco's auto-closing brackets. */
+async function setEditorText(page: Page, text: string) {
+  const editor = page.locator('[data-testid="editor-container"] .monaco-editor');
+  await editor.click();
+  await page.keyboard.press("ControlOrMeta+A");
+  await page.keyboard.press("Delete");
+  await page.keyboard.insertText(text);
+}
+
+async function compile(page: Page) {
+  await page.getByTestId("compile-button").click();
+  await expect(page.getByTestId("compile-button")).toHaveText("Compile");
+}
+
+test("loads the workspace with a sample project", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+  const external: string[] = [];
+  page.on("request", (r) => {
+    const url = r.url();
+    if (!url.startsWith("http://localhost") && !url.startsWith("blob:") && !url.startsWith("data:")) external.push(url);
+  });
+
+  await page.goto("/");
+  await expect(page).toHaveURL(/\/workspace$/);
+  await waitForEditor(page);
+  await expect(page.getByTestId("active-file-name")).toHaveText("students.apif");
+  await expect(page.getByRole("list", { name: "Contract files" }).getByRole("listitem")).toHaveCount(4);
+  expect(errors).toEqual([]);
+  expect(external).toEqual([]);
+});
+
+test("edit, compile, diagnose a syntax error, fix it, recompile, download", async ({ page }) => {
+  await page.goto("/workspace");
+  await waitForEditor(page);
+
+  // Open a sample from the sidebar.
+  await page.getByRole("button", { name: "Add sample contract" }).click();
+  await page.getByRole("button", { name: /Authentication/ }).click();
+  await expect(page.getByTestId("active-file-name")).toHaveText("auth (2).apif");
+  await waitForEditor(page);
+
+  // Edit the DSL and compile valid source.
+  await setEditorText(page, VALID);
+  await expect(page.getByTestId("save-state")).toHaveText(/Unsaved changes/);
+  await compile(page);
+  await expect(page.getByTestId("compile-status")).toHaveText(/Compiled/);
+  await expect(page.getByTestId("error-count")).toHaveText("0 errors");
+
+  // Generated artifacts reflect the edited source.
+  const openapi = page.getByTestId("artifact-openapi");
+  await expect(openapi.locator(".view-lines")).toContainText("openapi: 3.1.0");
+  await expect(openapi.locator(".view-lines")).toContainText("title: Library");
+  await expect(page.getByText(/Valid \(Ajv 2020 \+ OpenAPI 3\.1 schema/)).toBeVisible();
+
+  // The pipeline tab shows every stage as complete.
+  await page.getByRole("tab", { name: "Pipeline" }).click();
+  for (const id of ["lexer", "parser", "semantic", "ir", "generate", "validate"]) {
+    await expect(page.getByTestId(`stage-${id}`)).toHaveAttribute("data-status", "passed");
+  }
+
+  // Introduce a syntax error: outputs become stale until recompilation.
+  await setEditorText(page, MISSING_BRACE);
+  await expect(page.getByTestId("stale-indicator")).toBeVisible();
+  await compile(page);
+  await page.getByRole("tab", { name: /Problems/ }).click();
+  await expect(page.getByTestId("compile-status")).toHaveText(/Failed/);
+  const diagnostic = page.getByRole("button", { name: /error PAR002: Missing closing '}' for endpoint 'CreateBook', line 3, column 21/ });
+  await expect(diagnostic).toBeVisible();
+  await page.getByRole("tab", { name: "Pipeline" }).click();
+  await expect(page.getByTestId("stage-parser")).toHaveAttribute("data-status", "failed");
+  for (const id of ["semantic", "ir", "generate", "validate"]) {
+    await expect(page.getByTestId(`stage-${id}`)).toHaveAttribute("data-status", "skipped");
+  }
+  await expect(page.getByText("No artifacts: compilation failed")).toBeVisible();
+
+  // Clicking the diagnostic moves the editor to its location.
+  await page.getByRole("tab", { name: /Problems/ }).click();
+  await diagnostic.click();
+  await expect(page.locator('[data-testid="editor-container"] .active-line-number')).toHaveText("3");
+
+  // Fix the source and compile again.
+  await setEditorText(page, VALID);
+  await compile(page);
+  await expect(page.getByTestId("compile-status")).toHaveText(/Compiled/);
+
+  // Download the JSON Schema artifact and check its content.
+  await page.getByRole("tab", { name: "JSON Schema" }).click();
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByTestId("download-artifact").click()]);
+  expect(download.suggestedFilename()).toBe("library.schema.json");
+  const schema = JSON.parse(fs.readFileSync((await download.path())!, "utf8"));
+  expect(schema.$schema).toBe("https://json-schema.org/draft/2020-12/schema");
+  expect(schema.$defs.CreateBookRequest.required).toEqual(["title", "isbn"]);
+  expect(schema.$defs.CreateBookRequest.properties.copies).toEqual({ type: "integer", minimum: 1, maximum: 50 });
+
+  // Generated test scenarios can be executed and all pass.
+  await page.getByRole("tab", { name: "Tests" }).click();
+  await page.getByTestId("run-scenarios").click();
+  await expect(page.getByTestId("scenario-summary")).toHaveText(/Executed: (\d+)\/\1 passed/);
+});
+
+test("playground validates request JSON against the generated schema", async ({ page }) => {
+  await page.goto("/workspace");
+  await waitForEditor(page);
+  await setEditorText(page, VALID);
+  await compile(page);
+  await expect(page.getByTestId("compile-status")).toHaveText(/Compiled/);
+
+  await page.getByRole("link", { name: "Playground" }).click();
+  await expect(page).toHaveURL(/\/playground$/);
+  await expect(page.getByTestId("playground-path")).toHaveText("/books");
+  await expect(page.getByText("No HTTP request is sent")).toBeVisible();
+
+  // The prefilled example is valid.
+  await expect(page.locator('[data-testid="playground-input"] .monaco-editor')).toBeVisible();
+  await page.getByTestId("validate-button").click();
+  await expect(page.getByTestId("validation-result")).toContainText("Valid.");
+
+  // An invalid request is reported with paths and keywords.
+  const input = page.locator('[data-testid="playground-input"] .monaco-editor');
+  await input.click();
+  await page.keyboard.press("ControlOrMeta+A");
+  await page.keyboard.press("Delete");
+  await page.keyboard.insertText('{"title": "", "copies": 99, "contact": "nope", "extra": true}');
+  await page.getByTestId("validate-button").click();
+  const result = page.getByTestId("validation-result");
+  await expect(result).toContainText("Invalid.");
+  await expect(result).toContainText("missing required property 'isbn'");
+  await expect(result).toContainText("/copies must be <= 50");
+  await expect(result).toContainText('/contact must match format "email"');
+  await expect(result).toContainText("unknown property 'extra' is not allowed");
+  await expect(result).toContainText("/title must NOT have fewer than 1 characters");
+
+  // Malformed JSON is reported, not thrown.
+  await input.click();
+  await page.keyboard.press("ControlOrMeta+A");
+  await page.keyboard.insertText("{oops");
+  await page.getByTestId("validate-button").click();
+  await expect(result).toContainText("Invalid JSON");
+});
+
+test("projects and files persist across reloads", async ({ page }) => {
+  await page.goto("/workspace");
+  await waitForEditor(page);
+
+  await page.getByRole("button", { name: "New project" }).click();
+  await page.getByRole("textbox", { name: "Name", exact: true }).fill("Payments");
+  await page.getByRole("button", { name: "Create" }).click();
+  await expect(page.getByLabel("Active project")).toHaveValue(/.+/);
+  await expect(page.getByLabel("Active project").locator("option:checked")).toHaveText("Payments");
+
+  await page.getByRole("button", { name: "New contract file" }).click();
+  await page.getByRole("textbox", { name: "Name", exact: true }).fill("refunds");
+  await page.getByRole("button", { name: "Create" }).click();
+  await expect(page.getByTestId("active-file-name")).toHaveText("refunds.apif");
+  await waitForEditor(page);
+  await setEditorText(page, VALID);
+  await page.keyboard.press("ControlOrMeta+S");
+  await expect(page.getByTestId("save-state")).toHaveText(/Saved/);
+
+  // Invalid names are rejected with a message.
+  await page.getByRole("button", { name: "New contract file" }).click();
+  await page.getByRole("textbox", { name: "Name", exact: true }).fill("refunds");
+  await page.getByRole("button", { name: "Create" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: 'A file named "refunds.apif" already exists.' })).toBeVisible();
+  await page.getByRole("button", { name: "Cancel" }).click();
+
+  await page.reload();
+  await waitForEditor(page);
+  await expect(page.getByLabel("Active project").locator("option:checked")).toHaveText("Payments");
+  await expect(page.getByTestId("active-file-name")).toHaveText("refunds.apif");
+  await expect(page.locator('[data-testid="editor-container"] .view-lines')).toContainText("API Library");
+
+  // Delete requires confirmation.
+  await page.getByRole("button", { name: "Delete refunds.apif" }).click();
+  await expect(page.getByRole("dialog", { name: "Delete contract file?" })).toBeVisible();
+  await page.getByRole("button", { name: "Delete file" }).click();
+  await expect(page.getByRole("list", { name: "Contract files" }).getByText("refunds.apif")).toHaveCount(0);
+});
+
+test("export and re-import a project", async ({ page }) => {
+  await page.goto("/workspace");
+  await waitForEditor(page);
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Export project" }).click()]);
+  expect(download.suggestedFilename()).toBe("samples.apiforge.json");
+  const exported = JSON.parse(fs.readFileSync((await download.path())!, "utf8"));
+  expect(exported.format).toBe("apiforge-project");
+  expect(exported.project.files).toHaveLength(4);
+
+  await page.getByTestId("import-input").setInputFiles({ name: "samples.apiforge.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(exported)) });
+  await expect(page.getByText("Imported project from samples.apiforge.json.")).toBeVisible();
+  await expect(page.getByLabel("Active project").locator("option:checked")).toHaveText("Samples (2)");
+
+  // Untrusted data is validated.
+  await page.getByTestId("import-input").setInputFiles({ name: "bad.json", mimeType: "application/json", buffer: Buffer.from('{"format":"apiforge-project","version":1,"project":{"name":"x","files":[{"name":"a.apif","content":5}]}}') });
+  await expect(page.getByText(/Import failed: Not an APIForge project file at project\.files\.0\.content/)).toBeVisible();
+});
+
+test("theme preference persists after reload", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.goto("/workspace");
+  await waitForEditor(page);
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await page.getByTestId("theme-toggle").first().click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(page.locator(".monaco-editor").first()).toBeVisible();
+  await expect(page.locator(".monaco-editor.vs-dark").first()).toBeVisible();
+});
+
+test("first visit follows the OS colour scheme", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.goto("/documentation");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(page.getByRole("heading", { name: "Grammar (EBNF)" })).toBeVisible();
+});
+
+test("all routes render", async ({ page }) => {
+  for (const [path, heading] of [
+    ["/artifacts", "Artifacts"],
+    ["/playground", "Playground"],
+    ["/documentation", "Documentation"],
+  ] as const) {
+    const response = await page.goto(path);
+    expect(response?.status()).toBe(200);
+    await expect(page.getByRole("heading", { level: 1, name: heading })).toBeAttached();
+  }
+});
+
+test("mobile layout switches between editor, artifacts and problems", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/workspace");
+  await waitForEditor(page);
+  await compile(page);
+  await page.getByRole("tab", { name: "Artifacts" }).click();
+  await expect(page.getByTestId("artifact-openapi")).toBeVisible();
+  await expect(page.getByTestId("editor-container")).toBeHidden();
+  await page.getByRole("tab", { name: /Problems \(0\)/ }).click();
+  await expect(page.getByText("No problems")).toBeVisible();
+  const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);
+  expect(scrollWidth).toBeLessThanOrEqual(390);
+  await page.getByRole("button", { name: "Open navigation" }).click();
+  await expect(page.getByRole("link", { name: "Documentation" })).toBeVisible();
+  // With the drawer open the sidebar is rendered twice (drawer + hidden desktop copy): ids must stay unique.
+  const axe = await new AxeBuilder({ page }).exclude(".monaco-editor").analyze();
+  expect(axe.violations.filter((v) => v.impact === "serious" || v.impact === "critical" || v.id.startsWith("duplicate-id")).map((v) => v.id)).toEqual([]);
+});
