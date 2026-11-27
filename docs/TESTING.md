@@ -40,6 +40,7 @@ That is how the suite was run for this release (WSL2, no root).
 | `tests/integration/pipeline` | integration | each sample passes all six stages, OpenAPI passes swagger-parser, every generated scenario executes as expected; exact diagnostics for the invalid sample with real source positions; each stage's output equals the next stage's input; outputs follow source edits; skipped stages have no timing; 400 random token soups never crash; a 300-endpoint contract compiles; generated types + validators + schema compile together against real Ajv typings |
 | `tests/integration/properties` | property | 60 seeded random **valid** contracts compile, pass swagger-parser and pass every generated scenario; JSON Schema keeps exactly the IR's constraint count; determinism; 500 random strings keep token offsets in bounds, ordered and equal to the source text with correct line/column; 300 mutated contracts never produce an internal error or a false success |
 | `tests/integration/regressions` | regression | one test per compiler audit finding (F1–F6) |
+| `tests/integration/presentation` | consistency | the class demo contract in `PRESENTATION.md` compiles, and every result the demo script promises (token count, scenario count, each live error with line/column, playground messages) is what the compiler produces |
 | `tests/integration/docs` | consistency | every documentation example compiles cleanly; `DSL_SPECIFICATION.md` contains the exact grammar and every diagnostic code |
 | `tests/ui/components` | component (jsdom) | diagnostics counts, severity labels and navigation; pipeline never shows skipped stages as complete; token filtering and keyboard access; theme toggle persistence and accessible name; tab keyboard navigation; splitter keyboard resizing |
 | `tests/ui/storage` | unit (jsdom) | first-visit samples, round-trip, corrupt data set aside, active-id repair, export/import, hostile import data, name validation, limits enforced before writing (F7) |
@@ -55,7 +56,7 @@ Recorded on the commit pushed to `main`; see `docs/FINAL_ENGINEERING_AUDIT.md` f
 |---|---|
 | `npm run lint` | pass (0 problems) |
 | `npm run typecheck` | pass |
-| `npm test` | 13 files, 145 tests passed |
+| `npm test` | 14 files, 151 tests passed |
 | `npm run build` | pass; 7 static routes |
 | `npm run test:e2e` | 19 tests passed (Chromium) |
 
