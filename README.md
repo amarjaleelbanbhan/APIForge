@@ -87,6 +87,7 @@ The app is fully static and client-side: no database, server functions or enviro
 - [Architecture](docs/ARCHITECTURE.md): application, state, storage and security decisions
 - [Testing](docs/TESTING.md)
 - [Final engineering audit](docs/FINAL_ENGINEERING_AUDIT.md)
+- [Class presentation guide](PRESENTATION.md): summary, speaker notes, demo script and likely questions
 
 The same language reference is available in the app under **Documentation**.
 
