@@ -1,0 +1,64 @@
+import type { IRDocument, IREndpoint, IRObjectSchema, IRSchema } from "../ir/types";
+
+/** Names of schemas derived from an endpoint. Kept in one place so every generator agrees. */
+export const schemaNames = {
+  request: (e: IREndpoint) => `${e.name}Request`,
+  parameters: (e: IREndpoint) => `${e.name}Parameters`,
+  pathParams: (e: IREndpoint) => `${e.name}PathParams`,
+  queryParams: (e: IREndpoint) => `${e.name}QueryParams`,
+  response: (e: IREndpoint, status: number) => `${e.name}Response${status}`,
+};
+
+/** File-name friendly slug of the API name, e.g. "UniversityApi" -> "university-api". */
+export function apiSlug(doc: IRDocument): string {
+  const slug = doc.api.name
+    .replace(/([a-z0-9])([A-Z])/g, "$1-$2")
+    .replace(/[^A-Za-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .toLowerCase();
+  return slug || "api";
+}
+
+export function schemaBundleId(doc: IRDocument): string {
+  return `urn:apiforge:${encodeURIComponent(apiSlug(doc))}:${encodeURIComponent(doc.api.version)}`;
+}
+
+/** Object schema combining path and query parameters, used for parameter validation. */
+export function parametersSchema(e: IREndpoint): IRObjectSchema {
+  return {
+    kind: "object",
+    properties: e.parameters.map((p) => ({ name: p.name, required: p.required, schema: p.schema })),
+  };
+}
+
+export interface NamedSchema {
+  name: string;
+  schema: IRSchema;
+  /** What the schema describes, for UI grouping. */
+  role: "model" | "request" | "parameters" | "response";
+  endpoint?: string;
+  status?: number;
+}
+
+/** Every named schema the contract produces, in a stable order. */
+export function collectNamedSchemas(doc: IRDocument): NamedSchema[] {
+  const out: NamedSchema[] = doc.models.map((m) => ({
+    name: m.name,
+    schema: m.description ? { ...m.schema, description: m.description } : m.schema,
+    role: "model" as const,
+  }));
+  for (const e of doc.endpoints) {
+    if (e.parameters.length > 0) {
+      out.push({ name: schemaNames.parameters(e), schema: parametersSchema(e), role: "parameters", endpoint: e.name });
+    }
+    if (e.requestBody) {
+      out.push({ name: schemaNames.request(e), schema: e.requestBody, role: "request", endpoint: e.name });
+    }
+    for (const r of e.responses) {
+      if (r.body) {
+        out.push({ name: schemaNames.response(e, r.status), schema: r.body, role: "response", endpoint: e.name, status: r.status });
+      }
+    }
+  }
+  return out;
+}
