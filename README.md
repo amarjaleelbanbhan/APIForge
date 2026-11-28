@@ -4,7 +4,7 @@
 
 **Write one API contract. Get OpenAPI, JSON Schema, TypeScript, validators and tests from it.**
 
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Famarjaleelbanbhan%2FAPIForge&project-name=apiforge&repository-name=apiforge)
+![APIForge](https://apiforgei.vercel.app/)
 
 ![Next.js](https://img.shields.io/badge/Next.js-16-000000?logo=nextdotjs)
 ![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=000)
