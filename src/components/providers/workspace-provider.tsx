@@ -3,6 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { compile, countBySeverity, type CompilationResult, type SourceLocation } from "@/compiler";
 import { NEW_CONTRACT_TEMPLATE, SAMPLES } from "@/config/samples";
+import { yieldToPaint } from "@/lib/utilities/yield-to-paint";
 import { workspaceSchema, type ContractFile, type Project, type WorkspaceData } from "@/lib/storage/schema";
 import {
   createDefaultWorkspace,
@@ -385,8 +386,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     // Read straight from the editor when it is showing this file: the newest text wins.
     const source = editorRef.current?.fileId === fileId ? editorRef.current.getValue() : getSource(fileId);
     setCompiling(true);
-    // Yield one frame so the "Compiling" state is painted before the synchronous compiler runs.
-    await new Promise((r) => setTimeout(r, 0));
+    // Let the "Compiling" state paint before the synchronous compiler runs; otherwise the
+    // click's next paint waits for the whole compile (poor INP).
+    await yieldToPaint();
     let result: CompilationResult;
     try {
       result = compile(source);

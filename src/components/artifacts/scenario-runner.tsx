@@ -1,9 +1,10 @@
 "use client";
 
-import { Play } from "lucide-react";
+import { Loader2, Play } from "lucide-react";
 import { useMemo, useState } from "react";
 import { runScenarios, type CompilationResult, type ScenarioRunResult } from "@/compiler";
 import { Button } from "@/components/ui/button";
+import { yieldToPaint } from "@/lib/utilities/yield-to-paint";
 import { MethodBadge, Status } from "@/components/ui/misc";
 
 /**
@@ -14,13 +15,21 @@ export function ScenarioRunner({ result }: { result: CompilationResult }) {
   const artifacts = result.artifacts!;
   const [runs, setRuns] = useState<{ hash: string; results: ScenarioRunResult[]; ms: number } | null>(null);
   const [filter, setFilter] = useState<"all" | "failed">("all");
+  const [running, setRunning] = useState(false);
   const current = runs && runs.hash === result.sourceHash ? runs : null;
   const byId = useMemo(() => new Map(current?.results.map((r) => [r.scenario.id, r]) ?? []), [current]);
 
-  const run = () => {
-    const t = performance.now();
-    const results = runScenarios(artifacts.scenarios, artifacts.jsonSchema);
-    setRuns({ hash: result.sourceHash, results, ms: performance.now() - t });
+  const run = async () => {
+    setRunning(true);
+    // Paint the "Running" state before the synchronous Ajv work (keeps INP low).
+    await yieldToPaint();
+    try {
+      const t = performance.now();
+      const results = runScenarios(artifacts.scenarios, artifacts.jsonSchema);
+      setRuns({ hash: result.sourceHash, results, ms: performance.now() - t });
+    } finally {
+      setRunning(false);
+    }
   };
 
   const passed = current?.results.filter((r) => r.passed).length ?? 0;
@@ -29,8 +38,8 @@ export function ScenarioRunner({ result }: { result: CompilationResult }) {
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line px-3 py-1.5 text-xs">
-        <Button size="sm" variant="primary" icon={<Play size={13} />} onClick={run} data-testid="run-scenarios">
-          Run {artifacts.scenarios.scenarios.length} scenarios
+        <Button size="sm" variant="primary" icon={running ? <Loader2 size={13} className="animate-spin" /> : <Play size={13} />} onClick={() => void run()} disabled={running} data-testid="run-scenarios">
+          {running ? "Running" : `Run ${artifacts.scenarios.scenarios.length} scenarios`}
         </Button>
         {current ? (
           <span data-testid="scenario-summary">
