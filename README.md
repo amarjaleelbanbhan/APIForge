@@ -1,4 +1,20 @@
+<div align="center">
+
 # APIForge — API Contract & Integration Compiler
+
+**Write one API contract. Get OpenAPI, JSON Schema, TypeScript, validators and tests from it.**
+
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Famarjaleelbanbhan%2FAPIForge&project-name=apiforge&repository-name=apiforge)
+
+![Next.js](https://img.shields.io/badge/Next.js-16-000000?logo=nextdotjs)
+![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=000)
+![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=fff)
+![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-4-06B6D4?logo=tailwindcss&logoColor=fff)
+![Tests](https://img.shields.io/badge/tests-Vitest%20%2B%20Playwright-6E9F18?logo=vitest&logoColor=fff)
+
+<img src="docs/screenshots/workspace-light.png" alt="APIForge workspace compiling a contract into OpenAPI" width="900">
+
+</div>
 
 APIForge is a browser-based compiler for HTTP API contracts. You describe endpoints, fields and constraints in a small domain-specific language. The compiler checks the contract and generates:
 
@@ -73,6 +89,10 @@ The first E2E run needs a browser: `npx playwright install chromium`. On Linux w
 ## Deploying to Vercel
 
 The app is fully static and client-side: no database, server functions or environment variables.
+
+**One click:** [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Famarjaleelbanbhan%2FAPIForge&project-name=apiforge&repository-name=apiforge) — Vercel copies this repository to your GitHub account and deploys it.
+
+**Manually:**
 
 1. Import the repository in Vercel (framework preset: Next.js).
 2. Keep the defaults: install `npm install`, build `npm run build`, output managed by Next.js.
