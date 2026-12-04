@@ -1,0 +1,266 @@
+// ============================================
+// ===  CODE GENERATION & OUTPUT VALIDATION  ===
+// ============================================
+
+// ---------- SHARED / NAMING HELPERS ----------
+
+function toPascalCase(name) {
+  // add_book -> AddBook
+  return name
+    .split(/[_\s-]/)
+    .map(word => word.charAt(0).toUpperCase() + word.slice(1))
+    .join("");
+}
+
+function toCamelCase(name) {
+  // AddBook -> addBook
+  const pascal = toPascalCase(name);
+  return pascal.charAt(0).toLowerCase() + pascal.slice(1);
+}
+
+function toSchemaName(endpoint) {
+  // "Login" -> "LoginRequest"  (sab generators yahi naam use karte hain)
+  return `${toPascalCase(endpoint)}Request`;
+}
+
+// Shared by OpenAPI AND JSON Schema generators
+function mapFieldToSchema(field) {
+  let schema = { type: field.type };
+
+  if (field.format)     schema.format = field.format;
+  if (field.minLength)  schema.minLength = field.minLength;
+  if (field.maxLength)  schema.maxLength = field.maxLength;
+  if (field.min !== undefined) schema.minimum = field.min;
+  if (field.max !== undefined) schema.maximum = field.max;
+  if (field.enum)       schema.enum = field.enum;
+
+  return schema;
+}
+
+function buildRequiredList(fields) {
+  return fields.filter(f => f.required).map(f => f.name);
+}
+
+
+// ---------- 1. OPENAPI GENERATOR ----------
+
+function buildRequestBody(fields) {
+  let properties = {};
+  for (const field of fields) {
+    properties[field.name] = mapFieldToSchema(field);
+  }
+  return { properties, required: buildRequiredList(fields) };
+}
+
+function buildResponses(ir) {
+  return {
+    [ir.responseStatus || 200]: {
+      description: "Success"
+    }
+  };
+}
+
+function buildPathItem(ir) {
+  return {
+    [ir.method.toLowerCase()]: {
+      summary: ir.endpoint,
+      requestBody: buildRequestBody(ir.fields),
+      responses: buildResponses(ir)
+    }
+  };
+}
+
+function generateOpenAPI(ir) {
+  return {
+    openapi: "3.1.0",
+    paths: {
+      [ir.path]: buildPathItem(ir)
+    }
+  };
+}
+
+
+// ---------- 2. JSON SCHEMA GENERATOR ----------
+
+function generateJSONSchema(ir) {
+  let properties = {};
+  for (const field of ir.fields) {
+    properties[field.name] = mapFieldToSchema(field);
+  }
+
+  return {
+    $schema: "https://json-schema.org/draft/2020-12/schema",
+    title: toSchemaName(ir.endpoint),
+    type: "object",
+    properties,
+    required: buildRequiredList(ir.fields)
+  };
+}
+
+
+// ---------- 3. TYPESCRIPT GENERATOR ----------
+
+function mapTypeToTS(field) {
+  if (field.type === "integer" || field.type === "number") return "number";
+  if (field.type === "array") return `${mapTypeToTS(field.items)}[]`;
+  return field.type; // string, boolean
+}
+
+function formatInterfaceName(endpoint) {
+  return toSchemaName(endpoint); // reuse same naming helper
+}
+
+function generateTypeScript(ir) {
+  let lines = [`interface ${formatInterfaceName(ir.endpoint)} {`];
+
+  for (const field of ir.fields) {
+    const optional = field.required ? "" : "?";
+    lines.push(`  ${field.name}${optional}: ${mapTypeToTS(field)};`);
+  }
+
+  lines.push("}");
+  return lines.join("\n");
+}
+
+
+// ---------- 4. VALIDATOR GENERATOR ----------
+
+function compileValidator(jsonSchema) {
+  const Ajv = require("ajv");
+  const ajv = new Ajv();
+  return ajv.compile(jsonSchema);     // returns a function: validate(data)
+}
+
+function generateValidator(ir) {
+  const schema = generateJSONSchema(ir);
+  return compileValidator(schema);
+}
+
+
+// ---------- 5. TEST SCENARIO GENERATOR ----------
+
+function buildValidExample(fields) {
+  let example = {};
+  for (const field of fields) {
+    if (field.type === "string") example[field.name] = field.format === "email" ? "test@example.com" : "sample text";
+    if (field.type === "integer" || field.type === "number") example[field.name] = field.min ?? 10;
+    if (field.type === "boolean") example[field.name] = true;
+  }
+  return example;
+}
+
+function breakRequiredField(example, field) {
+  let broken = { ...example };
+  delete broken[field.name];
+  return { data: broken, expected: "fail", reason: `${field.name} is missing` };
+}
+
+function breakRangeConstraint(example, field) {
+  let broken = { ...example, [field.name]: field.max + 1 };
+  return { data: broken, expected: "fail", reason: `${field.name} exceeds max` };
+}
+
+function breakLengthConstraint(example, field) {
+  let broken = { ...example, [field.name]: "a" }; // too short
+  return { data: broken, expected: "fail", reason: `${field.name} too short` };
+}
+
+function breakEnumConstraint(example, field) {
+  let broken = { ...example, [field.name]: "INVALID_VALUE" };
+  return { data: broken, expected: "fail", reason: `${field.name} invalid enum value` };
+}
+
+function breakEmailFormat(example, field) {
+  let broken = { ...example, [field.name]: "not-an-email" };
+  return { data: broken, expected: "fail", reason: `${field.name} invalid email format` };
+}
+
+function generateScenarios(ir) {
+  const validExample = buildValidExample(ir.fields);
+  let scenarios = [{ data: validExample, expected: "pass", reason: "all rules satisfied" }];
+
+  for (const field of ir.fields) {
+    if (field.required)              scenarios.push(breakRequiredField(validExample, field));
+    if (field.max !== undefined)     scenarios.push(breakRangeConstraint(validExample, field));
+    if (field.minLength)             scenarios.push(breakLengthConstraint(validExample, field));
+    if (field.enum)                  scenarios.push(breakEnumConstraint(validExample, field));
+    if (field.format === "email")    scenarios.push(breakEmailFormat(validExample, field));
+  }
+
+  return scenarios;
+}
+
+
+// ---------- 6. OUTPUT VALIDATION ----------
+
+function validateOpenAPIOutput(generatedDoc, officialOpenAPISchema) {
+  const Ajv = require("ajv");
+  const ajv = new Ajv();
+  const isValid = ajv.validate(officialOpenAPISchema, generatedDoc);
+
+  if (!isValid) {
+    console.error("❌ Generated OpenAPI is INVALID:", ajv.errors);
+    return false;
+  }
+  console.log("✅ Generated OpenAPI is valid");
+  return true;
+}
+
+function validateJSONSchemaOutput(generatedSchema, metaSchema) {
+  const Ajv = require("ajv");
+  const ajv = new Ajv();
+  const isValid = ajv.validate(metaSchema, generatedSchema);
+
+  if (!isValid) {
+    console.error("❌ Generated JSON Schema is INVALID:", ajv.errors);
+    return false;
+  }
+  console.log("✅ Generated JSON Schema is valid");
+  return true;
+}
+
+function runScenarioAgainstSchema(scenario, validateFn) {
+  const actualResult = validateFn(scenario.data) ? "pass" : "fail";
+  const matched = actualResult === scenario.expected;
+
+  console.log(matched ? "✅" : "❌", scenario.reason, "| expected:", scenario.expected, "| got:", actualResult);
+  return matched;
+}
+
+function runAllScenarios(scenarios, validateFn) {
+  return scenarios.map(scenario => runScenarioAgainstSchema(scenario, validateFn));
+}
+
+
+// ============================================
+// ===            FULL PIPELINE RUN          ===
+// ============================================
+
+function runMyPart(ir) {
+  const openapi    = generateOpenAPI(ir);
+  const jsonSchema = generateJSONSchema(ir);
+  const typescript = generateTypeScript(ir);
+  const validate   = generateValidator(ir);
+  const scenarios  = generateScenarios(ir);
+
+  console.log("--- OpenAPI ---\n", JSON.stringify(openapi, null, 2));
+  console.log("--- JSON Schema ---\n", JSON.stringify(jsonSchema, null, 2));
+  console.log("--- TypeScript ---\n", typescript);
+  console.log("--- Running Test Scenarios ---");
+  runAllScenarios(scenarios, validate);
+}
+
+
+// ---------- EXAMPLE USAGE (Login IR) ----------
+
+const loginIR = {
+  endpoint: "Login",
+  method: "POST",
+  path: "/login",
+  fields: [
+    { name: "email", type: "string", format: "email", required: true },
+    { name: "password", type: "string", minLength: 6, required: false, min: 6 }
+  ]
+};
+
+runMyPart(loginIR);
