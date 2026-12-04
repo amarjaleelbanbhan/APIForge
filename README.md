@@ -4,7 +4,6 @@
 
 **Write one API contract. Get OpenAPI, JSON Schema, TypeScript, validators and tests from it.**
 
-![APIForge](https://apiforgei.vercel.app/)
 
 ![Next.js](https://img.shields.io/badge/Next.js-16-000000?logo=nextdotjs)
 ![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=000)
