@@ -89,7 +89,7 @@ The first E2E run needs a browser: `npx playwright install chromium`. On Linux w
 
 The app is fully static and client-side: no database, server functions or environment variables.
 
-**One click:** [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Famarjaleelbanbhan%2FAPIForge&project-name=apiforge&repository-name=apiforge) — Vercel copies this repository to your GitHub account and deploys it.
+
 
 **Manually:**
 
